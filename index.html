@@ -107,6 +107,7 @@ input.other{border:2px solid var(--orange);font-size:17px}
   <h1>EGA Labor <span data-t="app_sub">my hours</span></h1>
   <div id="sync">…</div>
 </header>
+<div id="stuck" hidden style="background:#B3261E;color:#fff;padding:10px 16px;font-weight:600;font-size:15px;line-height:1.35"></div>
 
 <main>
   <!-- ===== FORM ===== -->
@@ -220,7 +221,7 @@ const T = {
     e_overlap: 'Task {0} overlaps task {1}. Fix the times.', e_overlap_prev: '{0} overlaps hours you already submitted ({1}).',
     warn_less: 'That’s {0} hrs for the day, less than your usual {1}. Submit anyway if that’s right.',
     warn_more: 'That’s {0} hrs for the day, more than your usual {1}. Submit anyway if that’s right.',
-    st_wait: 'Saved on this phone. It will send when there’s signal. You can close the app.', st_ok: 'Sent to the office.',
+    st_wait: '⚠ NOT SENT YET. Keep this page open until it says “Sent to the office”.', stuck: '⚠ {0} entry(s) NOT SENT to the office. Keep this page open with Wi-Fi or data. If this stays red, show your supervisor.', st_ok: 'Sent to the office.',
     task_1: '{0} task', task_n: '{0} tasks', waiting: 'waiting', sent: 'sent', nothing_yet: 'Nothing submitted from this phone yet.',
     n_waiting: '{0} waiting', offline_sfx: ', offline', cant_reach: 'Can’t reach sheet', offline: 'Offline', all_sent: 'All sent',
     Production: 'Production', Support: 'Support', 'Lost Time': 'Lost Time'
@@ -247,7 +248,7 @@ const T = {
     e_overlap: 'Việc {0} bị trùng giờ với việc {1}. Vui lòng sửa lại.', e_overlap_prev: '{0} bị trùng với giờ bạn đã gửi ({1}).',
     warn_less: 'Tổng {0} giờ trong ngày, ít hơn mức thường ({1} giờ). Nếu đúng thì cứ gửi.',
     warn_more: 'Tổng {0} giờ trong ngày, nhiều hơn mức thường ({1} giờ). Nếu đúng thì cứ gửi.',
-    st_wait: 'Đã lưu trên điện thoại. Sẽ tự gửi khi có sóng. Bạn có thể đóng ứng dụng.', st_ok: 'Đã gửi đến văn phòng.',
+    st_wait: '⚠ CHƯA GỬI. Hãy để trang này mở cho đến khi hiện “Đã gửi đến văn phòng”.', stuck: '⚠ {0} mục CHƯA GỬI đến văn phòng. Hãy để trang này mở và có Wi-Fi hoặc dữ liệu. Nếu vẫn màu đỏ, báo cho quản lý.', st_ok: 'Đã gửi đến văn phòng.',
     task_1: '{0} việc', task_n: '{0} việc', waiting: 'đang chờ', sent: 'đã gửi', nothing_yet: 'Chưa gửi gì từ điện thoại này.',
     n_waiting: '{0} đang chờ', offline_sfx: ', mất mạng', cant_reach: 'Không kết nối được', offline: 'Mất mạng', all_sent: 'Đã gửi hết',
     Production: 'Sản xuất', Support: 'Hỗ trợ', 'Lost Time': 'Mất thời gian'
@@ -274,7 +275,7 @@ const T = {
     e_overlap: 'La tarea {0} se cruza con la tarea {1}. Corrija las horas.', e_overlap_prev: '{0} se cruza con horas que ya envió ({1}).',
     warn_less: 'Son {0} horas en el día, menos de lo normal ({1}). Envíe de todos modos si es correcto.',
     warn_more: 'Son {0} horas en el día, más de lo normal ({1}). Envíe de todos modos si es correcto.',
-    st_wait: 'Guardado en este teléfono. Se enviará cuando haya señal. Puede cerrar la aplicación.', st_ok: 'Enviado a la oficina.',
+    st_wait: '⚠ TODAVÍA NO SE ENVIÓ. Deje esta página abierta hasta que diga “Enviado a la oficina”.', stuck: '⚠ {0} registro(s) NO enviados a la oficina. Deje esta página abierta con Wi-Fi o datos. Si sigue en rojo, avise a su supervisor.', st_ok: 'Enviado a la oficina.',
     task_1: '{0} tarea', task_n: '{0} tareas', waiting: 'pendiente', sent: 'enviado', nothing_yet: 'Todavía no se ha enviado nada desde este teléfono.',
     n_waiting: '{0} pendientes', offline_sfx: ', sin conexión', cant_reach: 'Sin conexión con la hoja', offline: 'Sin conexión', all_sent: 'Todo enviado',
     Production: 'Producción', Support: 'Apoyo', 'Lost Time': 'Tiempo perdido'
@@ -332,7 +333,7 @@ const TIMES = []; for (let m = 4 * 60; m < 24 * 60; m += 30) TIMES.push(pad(Math
 async function fetchLists() {
   if (WH.includes('PASTE')) { connected = false; renderSync(); return; }
   try {
-    const j = await (await fetch(WH + '?action=lists')).json();
+    const j = await (await fetchT(WH + '?action=lists', {}, 30000)).json();
     if (j.ok) { lists = j.lists; sortLists(); save('lists', lists); connected = true; renderTop(); renderBlocks(); }
     else connected = false;
   } catch (e) { connected = false; }
@@ -380,7 +381,7 @@ async function refreshLogged() {
   renderLoggedFrom(list, key);
   if (navigator.onLine && !WH.includes('PASTE')) {
     try {
-      const j = await (await fetch(WH + '?action=day&worker=' + encodeURIComponent(w) + '&date=' + d)).json();
+      const j = await (await fetchT(WH + '?action=day&worker=' + encodeURIComponent(w) + '&date=' + d, {}, 30000)).json();
       if (j.ok && dayKey === key) {
         const ids = new Set(j.entries.map(e => e.id));
         list = j.entries.concat(list.filter(e => !ids.has(e.id)));   // Sheet + anything still waiting on this phone
@@ -594,17 +595,33 @@ function renderHistory() {
 
 /* ---------- sync ---------- */
 let flushing = false;
+function fetchT(url, opt, ms) {   // fetch that gives up after ms, so a hung request never blocks sending
+  const c = new AbortController(), id = setTimeout(() => c.abort(), ms || 45000);
+  return fetch(url, Object.assign({}, opt || {}, { signal: c.signal })).finally(() => clearTimeout(id));
+}
+let retryTimer = null, fails = 0;
+function scheduleRetry() {        // retry soon while the page is open: 5s, 15s, 30s, then every 45s (+ jitter so 30 phones don't hit at once)
+  clearTimeout(retryTimer);
+  if (!queue.length) { fails = 0; return; }
+  const wait = [5, 15, 30][Math.min(fails, 2)] * 1000 || 45000;
+  retryTimer = setTimeout(flush, (fails > 2 ? 45000 : wait) + Math.random() * 5000);
+}
+function renderStuck() {
+  const old = queue.filter(q => Date.now() - Date.parse(q.submission.submitted || 0) > 10 * 60000).length, el = $('#stuck');
+  el.hidden = !old; if (old) el.textContent = t('stuck', queue.length);
+}
 async function flush() {
-  if (flushing || !queue.length || !navigator.onLine || WH.includes('PASTE')) { renderSync(); return; }
+  if (flushing || !queue.length || !navigator.onLine || WH.includes('PASTE')) { renderSync(); renderStuck(); if (queue.length) scheduleRetry(); return; }
   flushing = true;
   const batch = queue.slice(0, 20); let ok = false;
   try {
-    const r = await fetch(WH, { method: 'POST', body: JSON.stringify({ events: batch }) });
-    const j = await r.json(); ok = !!j.ok; connected = ok;
+    const r = await fetchT(WH, { method: 'POST', body: JSON.stringify({ events: batch }) }, 60000);
+    const j = await r.json(); ok = !!j.ok; connected = ok || !!j.busy;
   } catch (e) { ok = false; connected = false; }
-  if (ok) { const sent = new Set(batch.map(b => b.submission.id)); queue = queue.filter(q => !sent.has(q.submission.id)); save('queue', queue); }
-  flushing = false; renderSync(); renderHistory(); if (!$('#doneView').hidden) renderDoneState();
-  if (ok && queue.length) flush();
+  if (ok) { fails = 0; const sent = new Set(batch.map(b => b.submission.id)); queue = queue.filter(q => !sent.has(q.submission.id)); save('queue', queue); }
+  else fails++;
+  flushing = false; renderSync(); renderHistory(); renderStuck(); if (!$('#doneView').hidden) renderDoneState();
+  if (ok && queue.length) flush(); else scheduleRetry();
 }
 function renderSync() {
   const s = $('#sync');
@@ -639,6 +656,7 @@ applyLang();
 renderTop(); showForm(true); checkDone(); renderSync();
 fetchLists().then(() => { checkDone(); flush(); });
 setInterval(flush, 30000);
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // ask the phone not to clear saved entries
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
